@@ -65,14 +65,14 @@ class AzureStorageClient(storage_client.StorageClient):
             azure_file_entity.AzureFileEntity: The Azure Storage file object.
         """
         path = '/'.join(urllib.parse.unquote(full_url).split('/')[4:])
-        file = azure_file_entity.AzureFileEntity
         client_container = self._blob_service_client.get_container_client(container_name)
-        blob_client = azure_storage_container.AzureStorageContainer(container_name, client_container)
-        files = blob_client.list_files()
-        for file_info in files:
-            if file_info.file_path == path:
-                file = file_info
-        return file
+        blob_client = client_container.get_blob_client(path)
+        # Look the blob up directly (one HEAD request) instead of listing the whole container.
+        if not path or not blob_client.exists():
+            # Keep the previous contract: when nothing matches, return the AzureFileEntity class,
+            # whose file_path is '' so callers checking `file.file_path` treat it as not found.
+            return azure_file_entity.AzureFileEntity
+        return azure_file_entity.AzureFileEntity(path, blob_client)
 
 
     def get_sas_url(self, container_name: str, file_path: str,  expiry_hours:int = 12) -> str:

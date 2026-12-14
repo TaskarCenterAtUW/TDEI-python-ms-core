@@ -54,35 +54,56 @@ class TestAzureStorageClient(unittest.TestCase):
         # Perform assertions
         self.assertEqual(result, mock_file_entity_instance)
 
-    @patch(
-        'src.python_ms_core.core.storage.providers.azure.azure_storage_client.azure_storage_container.AzureStorageContainer')
-    @patch('src.python_ms_core.core.storage.providers.azure.azure_storage_client.BlobServiceClient')
-    @patch(
-        'src.python_ms_core.core.storage.providers.azure.azure_storage_client.azure_file_entity.AzureFileEntity')
-    def test_get_file_from_url(self, MockAzureFileEntity, mock_blob_service_client, MockAzureStorageContainer):
-        # Arrange
-        container_name = 'my-container'
+    def _mock_blob_service(self, exists=True):
+        mock_service = MagicMock()
+        mock_container_client = mock_service.get_container_client.return_value
+        mock_blob_client = mock_container_client.get_blob_client.return_value
+        mock_blob_client.exists.return_value = exists
+        self.client._blob_service_client = mock_service
+        return mock_service, mock_container_client, mock_blob_client
+
+    def test_get_file_from_url(self):
+        mock_service, mock_container_client, mock_blob_client = self._mock_blob_service(exists=True)
         full_url = 'https://example.blob.core.windows.net/my-container/path/to/file.txt'
-        expected_file_path = 'path/to/file.txt'
 
-        # Mocking blob service client and container client
-        mock_container_client = MagicMock()
-        mock_blob_service_client.get_container_client.return_value = mock_container_client
+        result = self.client.get_file_from_url('my-container', full_url)
 
-        # Mock the AzureStorageContainer's list_files method
-        mock_blob = MagicMock()
-        mock_blob.file_path = expected_file_path
-        mock_files = [mock_blob]
+        mock_service.get_container_client.assert_called_once_with('my-container')
+        mock_container_client.get_blob_client.assert_called_once_with('path/to/file.txt')
+        # Must not list the whole container to find one file
+        mock_container_client.list_blobs.assert_not_called()
+        self.assertIsInstance(result, AzureFileEntity)
+        self.assertEqual(result.file_path, 'path/to/file.txt')
+        self.assertIs(result.blob_client, mock_blob_client)
 
-        MockAzureStorageContainer.return_value.list_files.return_value = mock_files
-        MockAzureFileEntity.return_value = mock_blob
+    def test_get_file_from_url_decodes_path(self):
+        _, mock_container_client, _ = self._mock_blob_service(exists=True)
+        full_url = 'https://example.blob.core.windows.net/my-container/path/my%20file%2520x.zip'
 
-        # Act
-        result = self.client.get_file_from_url(container_name, full_url)
+        result = self.client.get_file_from_url('my-container', full_url)
 
-        # Assert
-        MockAzureStorageContainer.return_value.list_files.assert_called_once()
-        self.assertEqual(result, mock_blob)
+        # Single unquote, same as the previous listing-based comparison
+        mock_container_client.get_blob_client.assert_called_once_with('path/my file%20x.zip')
+        self.assertEqual(result.file_path, 'path/my file%20x.zip')
+
+    def test_get_file_from_url_not_found(self):
+        _, mock_container_client, _ = self._mock_blob_service(exists=False)
+        full_url = 'https://example.blob.core.windows.net/my-container/path/missing.zip'
+
+        result = self.client.get_file_from_url('my-container', full_url)
+
+        # Backward compatible: returns the class, whose file_path is empty
+        self.assertIs(result, AzureFileEntity)
+        self.assertFalse(result.file_path)
+        mock_container_client.list_blobs.assert_not_called()
+
+    def test_get_file_from_url_without_path(self):
+        _, _, mock_blob_client = self._mock_blob_service(exists=True)
+
+        result = self.client.get_file_from_url('my-container', 'https://example.blob.core.windows.net/my-container')
+
+        self.assertIs(result, AzureFileEntity)
+        mock_blob_client.exists.assert_not_called()
 
     @patch(
         'src.python_ms_core.core.storage.providers.azure.azure_storage_client.azure_storage_container.AzureStorageContainer')
