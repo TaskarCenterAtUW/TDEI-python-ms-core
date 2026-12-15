@@ -1,5 +1,9 @@
 # Change log
 
+# Version 0.0.27
+### Fixes
+- **Azure Blob Lookup Performance:** `AzureStorageClient.get_file_from_url` now gets the blob client for the requested path directly and checks it with a single `exists()` call, instead of listing every blob in the container and comparing names. This removes the full container scan that made OSW validation jobs spend most of their time finding a small input file. The method signature, path decoding, and the not-found return value (the `AzureFileEntity` class, whose `file_path` is empty) are unchanged.
+
 # Version 0.0.26
 ### Fixes
 - **Configurable Process Callback Fallback:** Process-mode topic callbacks keep the existing thread fallback by default for backward compatibility, but services can set `TOPIC_CALLBACK_PROCESS_FALLBACK_MODE=error` to prevent long-running CPU-bound work from silently falling back into the receiver/lock-renewal process.
